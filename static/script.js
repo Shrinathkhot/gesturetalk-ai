@@ -4,8 +4,6 @@ let lastLetter = "";
 let stableCount = 0;
 let lastAddedTime = 0;
 let intervalId = null;
-
-// 🔥 NEW (smooth box)
 let smoothBox = null;
 
 // Elements
@@ -74,15 +72,13 @@ function handleMedia(file) {
     if (!file) return;
 
     preview.innerHTML = "";
-
     let url = URL.createObjectURL(file);
 
     if (file.type.startsWith("image")) {
         let img = document.createElement("img");
         img.src = url;
         preview.appendChild(img);
-    } 
-    else if (file.type.startsWith("video")) {
+    } else if (file.type.startsWith("video")) {
         let video = document.createElement("video");
         video.src = url;
         video.controls = true;
@@ -112,10 +108,7 @@ predictBtn.onclick = async () => {
             await new Promise(resolve => setTimeout(resolve, 500));
         }
 
-        if (intervalId) {
-            clearInterval(intervalId);
-            intervalId = null;
-        }
+        if (intervalId) clearInterval(intervalId);
 
         startLivePrediction();
 
@@ -134,18 +127,22 @@ predictBtn.onclick = async () => {
     const formData = new FormData();
     formData.append("file", file);
 
-    let endpoint = file.type.startsWith("image") 
-        ? "/predict_image" 
+    let endpoint = file.type.startsWith("image")
+        ? "/predict_image"
         : "/predict_video";
 
-    const response = await fetch(endpoint, {
-        method: "POST",
-        body: formData
-    });
+    try {
+        const response = await fetch(endpoint, {
+            method: "POST",
+            body: formData
+        });
 
-    const data = await response.json();
+        const data = await response.json();
+        updatePrediction(data.prediction, data.confidence);
 
-    updatePrediction(data.prediction, data.confidence);
+    } catch (err) {
+        console.error(err);
+    }
 
     loader.classList.add("hidden");
 };
@@ -154,10 +151,7 @@ predictBtn.onclick = async () => {
 
 function updatePrediction(text, confidence) {
 
-    if (text === "No Hand") return;
-
-    // ❌ skip unwanted labels completely
-    if (text === "nothing") return;
+    if (text === "No Hand" || text === "nothing") return;
 
     if (!useWebcam) {
         handleText(text);
@@ -192,17 +186,11 @@ function updatePrediction(text, confidence) {
 // ---------------- TEXT ---------------- //
 
 function handleText(text) {
-
     if (text === "space") {
         if (!sentence.endsWith(" ")) sentence += " ";
-    } 
-    else if (text === "del") {
+    } else if (text === "del") {
         sentence = sentence.slice(0, -1);
-    } 
-    else if (text === "nothing") {
-        return;
-    } 
-    else {
+    } else {
         sentence += text;
     }
 }
@@ -211,11 +199,9 @@ function handleText(text) {
 
 function updateUI(text, confidence) {
 
-    // ❌ do not show "nothing" or "space" in UI history
     if (text === "nothing" || text === "space") return;
 
     resultBox.innerText = sentence;
-
     confidenceBox.innerText =
         "Confidence: " + (confidence * 100).toFixed(2) + "%";
 
@@ -226,7 +212,6 @@ function updateUI(text, confidence) {
 
 function addHistory(letter) {
 
-    // ❌ skip unwanted labels
     if (letter === "nothing" || letter === "space") return;
 
     let li = document.createElement("li");
@@ -245,8 +230,7 @@ function startLivePrediction() {
 
     intervalId = setInterval(async () => {
 
-        if (!useWebcam) return;
-        if (!webcam.videoWidth) return;
+        if (!useWebcam || !webcam.videoWidth) return;
 
         canvas.width = webcam.videoWidth;
         canvas.height = webcam.videoHeight;
@@ -268,52 +252,51 @@ function startLivePrediction() {
         const formData = new FormData();
         formData.append("file", blob, "frame.jpg");
 
-        const response = await fetch("/predict_image", {
-            method: "POST",
-            body: formData
-        });
+        try {
+            const response = await fetch("/predict_image", {
+                method: "POST",
+                body: formData
+            });
 
-        const result = await response.json();
+            const result = await response.json();
 
-        if (result.box) {
+            if (result.box) {
+                const box = result.box;
 
-            const box = result.box;
+                let scaleX = webcam.videoWidth / 320;
+                let scaleY = webcam.videoHeight / 240;
 
-            let scaleX = webcam.videoWidth / 320;
-            let scaleY = webcam.videoHeight / 240;
+                let targetBox = {
+                    x: box.x_min * scaleX,
+                    y: box.y_min * scaleY,
+                    w: (box.x_max - box.x_min) * scaleX,
+                    h: (box.y_max - box.y_min) * scaleY
+                };
 
-            let targetBox = {
-                x: box.x_min * scaleX,
-                y: box.y_min * scaleY,
-                w: (box.x_max - box.x_min) * scaleX,
-                h: (box.y_max - box.y_min) * scaleY
-            };
+                if (!smoothBox) smoothBox = targetBox;
+                else {
+                    let alpha = 0.2;
+                    smoothBox.x += (targetBox.x - smoothBox.x) * alpha;
+                    smoothBox.y += (targetBox.y - smoothBox.y) * alpha;
+                    smoothBox.w += (targetBox.w - smoothBox.w) * alpha;
+                    smoothBox.h += (targetBox.h - smoothBox.h) * alpha;
+                }
 
-            if (!smoothBox) {
-                smoothBox = targetBox;
-            } else {
-                let alpha = 0.2;
-
-                smoothBox.x += (targetBox.x - smoothBox.x) * alpha;
-                smoothBox.y += (targetBox.y - smoothBox.y) * alpha;
-                smoothBox.w += (targetBox.w - smoothBox.w) * alpha;
-                smoothBox.h += (targetBox.h - smoothBox.h) * alpha;
+                ctx.strokeStyle = "#00ff88";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    smoothBox.x,
+                    smoothBox.y,
+                    smoothBox.w,
+                    smoothBox.h
+                );
             }
 
-            ctx.strokeStyle = "#00ff88";
-            ctx.lineWidth = 2;
-            ctx.shadowColor = "#00ff88";
-            ctx.shadowBlur = 6;
+            updatePrediction(result.prediction, result.confidence);
 
-            ctx.strokeRect(
-                smoothBox.x,
-                smoothBox.y,
-                smoothBox.w,
-                smoothBox.h
-            );
+        } catch (err) {
+            console.error("Error:", err);
         }
-
-        updatePrediction(result.prediction, result.confidence);
 
     }, 300);
 }
@@ -343,10 +326,7 @@ function resetText() {
         webcam.srcObject = null;
     }
 
-    if (intervalId) {
-        clearInterval(intervalId);
-        intervalId = null;
-    }
+    if (intervalId) clearInterval(intervalId);
 
     useWebcam = false;
     smoothBox = null;
@@ -359,6 +339,5 @@ function resetText() {
     const ctx = canvas.getContext("2d");
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
     document.getElementById("overlayCanvas").style.display = "none";
 }
