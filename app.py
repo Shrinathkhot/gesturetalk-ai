@@ -119,12 +119,14 @@ def train_model():
 
 # ---------------- LOAD OR TRAIN ---------------- #
 
-if os.path.exists(MODEL_PATH):
-    model = load_model(MODEL_PATH)
-    print("Model loaded")
-else:
-    print("Training model...")
-    model = train_model()
+model = None
+
+def get_model():
+    global model
+    if model is None:
+        print("Loading model...")
+        model = load_model(MODEL_PATH, compile=False)
+    return model
 
 # ---------------- PREPROCESS ---------------- #
 
@@ -167,6 +169,7 @@ def predict_frame(frame):
 
         img = preprocess(cropped)
 
+        model = get_model()
         preds = model.predict(img, verbose=0)
 
         idx = np.argmax(preds)
